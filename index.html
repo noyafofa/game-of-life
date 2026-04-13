@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Life | Conway's Game of Life</title>
+    <style>
+        :root {
+            --bg-color: #0a0a0c;
+            --glass-bg: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --accent-color: #00f2ff;
+            --text-color: #e0e0e0;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+        }
+
+        /* Glassmorphism UI */
+        .ui-container {
+            position: absolute;
+            top: 20px;
+            z-index: 10;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 15px;
+            padding: 20px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 15px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.8);
+            max-width: 90vw;
+            justify-content: center;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            min-width: 120px;
+        }
+
+        label {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            opacity: 0.8;
+        }
+
+        /* Sliders & Buttons */
+        input[type="range"] {
+            width: 100%;
+            cursor: pointer;
+        }
+
+        button, select {
+            background: var(--accent-color);
+            color: black;
+            border: none;
+            padding: 8px 15px;
+            border-radius: 5px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.1s, opacity 0.2s;
+        }
+
+        button:hover { opacity: 0.9; }
+        button:active { transform: scale(0.95); }
+
+        button.secondary {
+            background: transparent;
+            border: 1px solid var(--accent-color);
+            color: var(--accent-color);
+        }
+
+        .stats {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            font-family: monospace;
+            background: var(--glass-bg);
+            padding: 10px;
+            border-radius: 5px;
+            pointer-events: none;
+        }
+
+        canvas {
+            cursor: crosshair;
+            image-rendering: pixelated;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui-container">
+        <div class="control-group">
+            <label>Simulation</label>
+            <button id="playPauseBtn">Start</button>
+        </div>
+
+        <div class="control-group">
+            <label>Actions</label>
+            <div style="display: flex; gap: 5px;">
+                <button class="secondary" id="randomBtn">Random</button>
+                <button class="secondary" id="clearBtn">Clear</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>Speed (FPS)</label>
+            <input type="range" id="speedSlider" min="1" max="60" value="30">
+        </div>
+
+        <div class="control-group">
+            <label>Zoom (Cell Size)</label>
+            <input type="range" id="zoomSlider" min="4" max="20" value="10">
+        </div>
+
+        <div class="control-group">
+            <label>Presets</label>
+            <select id="presetSelect">
+                <option value="none">Choose Pattern</option>
+                <option value="glider">Glider</option>
+                <option value="pulsar">Pulsar</option>
+                <option value="gosper">Gosper Glider Gun</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="stats">
+        Generations: <span id="genCount">0</span>
+    </div>
+
+    <canvas id="lifeCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('lifeCanvas');
+        const ctx = canvas.getContext('2d');
+        const playPauseBtn = document.getElementById('playPauseBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const randomBtn = document.getElementById('randomBtn');
+        const speedSlider = document.getElementById('speedSlider');
+        const zoomSlider = document.getElementById('zoomSlider');
+        const genDisplay = document.getElementById('genCount');
+        const presetSelect = document.getElementById('presetSelect');
+
+        // Game State
+        let resolution = parseInt(zoomSlider.value);
+        let COLS, ROWS;
+        let grid;
+        let isRunning = false;
+        let generations = 0;
+        let isDrawing = false;
+        let lastFrameTime = 0;
+
+        // Initialize Canvas Size
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            COLS = Math.floor(canvas.width / resolution);
+            ROWS = Math.floor(canvas.height / resolution);
+            grid = buildGrid();
+            generations = 0;
+            genDisplay.innerText = generations;
+        }
+
+        // Create 2D array
+        function buildGrid() {
+            return new Array(COLS).fill(null)
+                .map(() => new Array(ROWS).fill(0));
+        }
+
+        // Logic: Count neighbors with Toroidal (wrapping) edges
+        function countNeighbors(grid, x, y) {
+            let sum = 0;
+            for (let i = -1; i < 2; i++) {
+                for (let j = -1; j < 2; j++) {
+                    // Modulo logic for wrapping: (index + size) % size
+                    let col = (x + i + COLS) % COLS;
+                    let row = (y + j + ROWS) % ROWS;
+                    sum += grid[col][row];
+                }
+            }
+            sum -= grid[x][y]; // Subtract self
+            return sum;
+        }
+
+        // Logic: Calculate next generation
+        function nextGen() {
+            const next = buildGrid();
+
+            for (let col = 0; col < COLS; col++) {
+                for (let row = 0; row < ROWS; row++) {
+                    const state = grid[col][row];
+                    const neighbors = countNeighbors(grid, col, row);
+
+                    if (state === 0 && neighbors === 3) {
+                        next[col][row] = 1; // Birth
+                    } else if (state === 1 && (neighbors < 2 || neighbors > 3)) {
+                        next[col][row] = 0; // Death
+                    } else {
+                        next[col][row] = state; // Survival
+                    }
+                }
+            }
+            grid = next;
+            generations++;
+            genDisplay.innerText = generations;
+        }
+
+        // Visuals: Render to Canvas
+        function draw() {
+            ctx.fillStyle = '#0a0a0c';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            for (let col = 0; col < COLS; col++) {
+                for (let row = 0; row
